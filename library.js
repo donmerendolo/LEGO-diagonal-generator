@@ -62,9 +62,67 @@ function readPart(root, name) {
 // An axle hole takes an axle and will not let it turn; a pin hole is round and
 // will. Both take an axle pin, so either can be marked, but a drawing that shows
 // them alike is a drawing that has to be double checked against the real part.
-const base = (name) => name.split('/').pop();
-const isHole = (name) => /^(beamhol|connhol|peghol|axl(e|\d)hol)/i.test(base(name));
-const isAxle = (name) => /^axl(e|\d)hol/i.test(base(name));
+//
+// ---------------------------------------------------------------------------
+// Which primitives are holes, taken family by family from the LDraw Primitives
+// Reference and not from whatever last turned up in a model that would not close.
+// https://wiki.ldraw.org/wiki/Primitives_Reference
+//
+// LDraw itself says nothing about where parts connect — the library is geometry and
+// the connection data every editor needs is each editor's own problem. So a list is
+// unavoidable. What is avoidable is a list discovered one bug at a time, and that is
+// what the reference and the check in test.js are between them for: the reference
+// closes it by family, and the check fails the day a family appears that nobody here
+// has ever looked at.
+//
+// The reference separates a whole hole — "produces a technic axle hole with the disc
+// ends and all sides" — from the pieces it is built out of — "produces the outer
+// edges of the teeth", "a 1LDu long section of outer sides". That distinction does
+// not matter here: every piece of a hole shares the hole's own axis, and all that is
+// asked of a hole is where it is across the turning plane. A repeat costs nothing,
+// and a part that draws only a piece is still found.
+//
+// What matters is the two that are neither: a shape that is not on the hole's axis,
+// and a shape that is male.
+const HOLE = [
+  // Technic axle holes: whole ones, and the edges, teeth, perimeters, tooth surfaces
+  // and end surfaces that make them. axlehol0 is in there too — the reference's
+  // invisible "axle hole hint", which an author adds precisely so that a tool can
+  // find a hole no primitive could draw.
+  //
+  // The character after "hol" is checked because two neighbours are axles and not
+  // holes at all: axlehols is "Axle Sloped" and axleend is "Axle End Surface". The
+  // end surfaces that do count are the numbered ones, axl2end and its kin.
+  /^axle(hol[0-9e]|ho1)/,
+  /^axl[2-9](hol[0-9e]|ho1|end)/,
+  // Connector peg holes, in beams and everywhere else. Anchored at the start, which
+  // is the whole of what keeps npeghole out of it.
+  /^(peghol|connhol|beamhol)/,
+  // A bush is not in the reference's hole families at all — it is filed under the
+  // primitives that build bush *parts*. But its bore takes an axle, and it is how an
+  // axle connector draws its sockets, so the bodies count. Only the bodies: bush1 is
+  // a collar and bush2 an end cap, and part 2714 uses four collars to round off a
+  // stop where there is no bore at all.
+  /^bush(0|3)?$/,
+  // The hole an axle goes through in a wheel.
+  /^wpinhol/,
+];
+
+// The other half of the classification, and the reason it can be checked: everything
+// in the library that says "hole" or "bush" or "socket" and is deliberately not one.
+export const NOT_HOLE = [
+  [/^npeghol/, 'the negative: it fills the gap between two holes, half a stud off one'],
+  [/^bush(1|2|loc)|^bushlock$|^steerend$/, 'a collar, an end cap or a castellation'],
+  [/^(connect|confric)/, 'a connector peg — male, and the hole in it is its own'],
+  [/^(axleend|axlehols|axlecaph|axleconnect)/, 'an axle: an end, a slope, a cap, a joint'],
+  [/^(ballsocket|joint)/, 'a ball joint, which does not turn in a plane'],
+  [/^(d(axlehol|axlehub|connhol|npeghol)|duplo)/, 'Duplo'],
+  [/^(clikhole|bowlball|hipstudh|stud)/, 'not a Technic connection'],
+];
+
+const base = (name) => name.split('/').pop().replace(/\.dat$/i, '').toLowerCase();
+export const isHole = (name) => HOLE.some((re) => re.test(base(name)));
+const isAxle = (name) => /^(axl|bush)/.test(base(name)) && isHole(name);
 
 export const partText = (root, name) => readPart(root, name)?.text ?? null;
 

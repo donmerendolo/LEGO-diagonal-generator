@@ -63,6 +63,21 @@ function holesUnder(part, m, t, blocks, library, out, depth = 0) {
   return out;
 }
 
+// Every real part in the model and where it stands, submodels walked into. Only ever
+// asked for when a mark has landed nowhere: a hole this could not find is either a
+// part built out of shapes nothing here recognises, or a pin pushed into thin air, and
+// which of the two it is comes down to what is at that spot. Naming it is the
+// difference between an afternoon and a line.
+function partsUnder(part, m, t, blocks, out, depth = 0) {
+  const inner = blocks.get(part);
+  if (!inner) { out.push({ part, t }); return out; }
+  if (depth > 8) return out;
+  for (const line of inner)
+    if (line.part && !line.hidden)
+      partsUnder(line.part, mul(m, line.m), apply(m, t, line.t), blocks, out, depth + 1);
+  return out;
+}
+
 // ---------- which way is round ----------
 
 // Every marker pin is pushed into the hole it marks, so it lies along that hole —
@@ -173,9 +188,26 @@ export function solveModel(text, library, hidden = new Set()) {
     ...inFrame(frame, m.t), group: m.part === FIXED ? null : m.colour,
   })), bodies);
 
+  // What a mark that landed nowhere is actually resting on. Worked out only when one
+  // does, and only then: it is a walk over every part in the model, and there is
+  // nothing to say when everything found its hole.
+  let leaves = null;
+  const sittingOn = (marker) => {
+    leaves ??= top.filter((l) => l.part && !isMark(l))
+      .flatMap((l) => partsUnder(l.part, l.m, l.t, blocks, []));
+    let best = null;
+    for (const leaf of leaves) {
+      const d = Math.hypot(...leaf.t.map((v, i) => v - marker.t[i]));
+      if (!best || d < best.d) best = { d, part: leaf.part };
+    }
+    // Beyond a stud and a half it is not resting on anything — the pin is in mid air,
+    // which the warning already says better than a part name half a model away would.
+    return best && best.d <= 30 ? best.part : null;
+  };
+
   markers.forEach((marker, k) => {
     const body = bodies[owner[k]];
-    if (!body) { stray.push({ marker, alone: false }); return; }
+    if (!body) { stray.push({ marker, alone: false, on: sittingOn(marker) }); return; }
     body.markers.push(marker);
     if (marker.part === FIXED) { body.pinned.push(marker); fixed.push({ body, marker }); return; }
     if (!joints.has(marker.colour)) joints.set(marker.colour, []);
@@ -317,12 +349,23 @@ export function report(res, name, library) {
   // hole has been dropped somewhere it does not belong; a pin that is the only one of
   // its colour is sitting exactly where it should with nothing to meet. Sending
   // somebody to look for the first when it is the second wastes an afternoon.
-  for (const { marker, alone } of stray) {
+  for (const { marker, alone, on } of stray) {
     const colour = library.colourName(marker.colour);
     const what = marker.part === FIXED ? `${colour} fix mark` : `${colour} mark`;
     say.push(`WARNING  the ${what} at ${marker.t.map((v) => +v.toFixed(2)).join(' ')} ` +
       (alone ? 'is the only one of its colour, nothing to meet' : "is in no part's hole") +
       ', ignored');
+    // Naming what it is on turns the one case no list of primitives can ever cover —
+    // a part that builds its hole out of shapes with no name for it — from an
+    // afternoon of digging into a line you can act on.
+    // The browser's table only knows the name of a part that has a hole in it, and a
+    // part with none is exactly what this is about, so there it is a number twice
+    // over unless one of them is dropped.
+    if (on) {
+      const number = on.replace('.dat', ''), named = library.describe(on);
+      say.push(`         it is resting on ${number === named ? number : `${number} ${named}`}` +
+        ', whose holes this could not find');
+    }
   }
   return say.join('\n');
 }

@@ -7,7 +7,7 @@
 // answer without going anywhere near this code.
 
 import { apply, mul, parseModel, rotAbout, rotY, unit, writeModel } from './ldraw.js';
-import { colourName, describe, findLibrary, holesOf } from './library.js';
+import { colourName, describe, findLibrary, holesOf, isHole, NOT_HOLE } from './library.js';
 import { run } from './diagonal.js';
 import { withoutHidden } from './io.js';
 import { FIXED, JOINT, moved, readModel, report, solveModel, withoutMarks } from './model.js';
@@ -200,6 +200,32 @@ if (!root) {
   ok('spanning 12 studs', Math.max(...spread) - Math.min(...spread), 240, 1e-6);
   same('a plain beam has no axle holes', holesOf(root, '41239.dat').some((h) => h.axle), false);
 
+  // The check that keeps the list from going stale. LDraw publishes no connection
+  // data, so what counts as a hole is a list somebody wrote down — and a list written
+  // down once goes out of date the first time the library grows. So every primitive
+  // in it that so much as says "hole", "bush" or "socket" has to be accounted for:
+  // counted, or refused for a reason. A family nobody here has ever looked at fails
+  // this with its own name and its own description, on the day the library changes,
+  // instead of six months later in a model that will not close.
+  {
+    const unsaid = [];
+    for (const dir of ['p', 'UnOfficial/p']) {
+      let listing;
+      try { listing = [...Deno.readDirSync(`${root}/${dir}`)]; } catch { continue; }
+      for (const e of listing) {
+        if (!e.isFile || !e.name.endsWith('.dat')) continue;
+        const said = (Deno.readTextFileSync(`${root}/${dir}/${e.name}`)
+          .split(/\r?\n/)[0] ?? '').replace(/^0\s*/, '').trim();
+        if (/^~Moved/i.test(said) || !/\b(hole|bush|socket)\b/i.test(said)) continue;
+        const name = e.name.replace(/\.dat$/i, '').toLowerCase();
+        if (isHole(e.name) || NOT_HOLE.some(([re]) => re.test(name))) continue;
+        unsaid.push(`${name} — ${said}`);
+      }
+    }
+    same(`every hole-ish primitive in the library is accounted for`,
+      unsaid.length ? unsaid.join(' / ') : 'none unaccounted for', 'none unaccounted for');
+  }
+
   // The 3 x 3 bent 90 takes an axle at both ends and at the corner, and a pin in
   // the middle of each arm. Drawing all five alike is what sends someone to the
   // parts bin for a pin that will not go in.
@@ -309,6 +335,27 @@ const table = {
   same('and two of them have nowhere once it is hidden', not.stray.length, 2);
   same('but the part is still in what comes out',
     parseModel(not.text).filter((l) => l.part === '41239.dat').length, 3);
+}
+
+// No list of primitives can cover a part that builds its hole out of shapes with no
+// name for it, so the one thing that has to work is the report: a mark that landed
+// nowhere says what it is resting on. Here it is resting on a plain pin, which has no
+// hole in it at all and never will — the same sentence a part with an unknown kind of
+// hole would get, and the sentence that turns the next one into a line of work.
+{
+  const model = ['0 FILE t',
+    '1 71 0 0 0 1 0 0 0 1 0 0 0 1 41239.dat',
+    '1 71 0 0 300 1 0 0 0 1 0 0 0 1 41239.dat',
+    '1 71 0 0 600 1 0 0 0 1 0 0 0 1 3673.dat',
+    '1 19 0 0 0 0 -1 0 1 0 0 0 0 1 3749.dat',
+    '1 19 0 0 600 0 -1 0 1 0 0 0 0 1 3749.dat',
+    '1 2 0 0 120 0 -1 0 1 0 0 0 0 1 3749.dat',
+    '1 2 0 0 180 0 -1 0 1 0 0 0 0 1 3749.dat'].join('\n');
+  const res = solveModel(model, table);
+  same('a mark on a part with no hole says what it is resting on',
+    res.stray.map((s) => s.on ?? '-').sort().join(' '), '- 3673.dat');
+  same('and the report says it in words',
+    /resting on 3673/.test(report(res, 't', table)), true);
 }
 
 // Same model, same answer, or the two front ends have quietly drifted apart and
