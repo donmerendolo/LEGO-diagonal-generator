@@ -1,6 +1,6 @@
 // deno run -A test.js
 //
-// The reference case is the one in diagonales.ldr, worked out by hand: a beam
+// The reference case is the one in diagonal-test.ldr, worked out by hand: a beam
 // pinned to the ground at one end, a bent liftarm pinned at its corner, and the
 // two joined at their far holes. Ground pins 200 LDU apart, arms of 240 and
 // √(16² + 132²) LDU, so the triangle is fixed and the law of cosines gives the
@@ -187,7 +187,7 @@ const root = findLibrary();
 if (!root) {
   console.log('..  no LDraw library found, skipping the hole check');
 } else {
-  // The hole diagonales.ldr puts its second pin in: local (16, 0, 132) on the
+  // The hole diagonal-test.ldr puts its second pin in: local (16, 0, 132) on the
   // bent liftarm, which is what makes that marker belong to that part and no
   // other. Read off the part, never written down here.
   const near = ({ at }) => Math.hypot(at[0] - 16, at[1], at[2] - 132);
@@ -369,7 +369,7 @@ if (root) {
   // The answer, not the prose: the table only knows the name of a part that has a
   // hole in it, so a part with none is a number in the browser and a name on the
   // command line. That is a caption. The file that comes out must be the same file.
-  const text = Deno.readTextFileSync('diagonales.ldr');
+  const text = Deno.readTextFileSync('diagonal-test.ldr');
   const byTable = solveModel(text, table), byDisk = solveModel(text, disk);
   same('the table of holes answers the same as the library', byTable.text, byDisk.text);
   ok('and to the same worst error', byTable.worst, byDisk.worst, 0);
@@ -388,7 +388,7 @@ if (root) {
     return { ...res, file };
   };
 
-  for (const from of ['diagonales.ldr', 'diagonales.io']) {
+  for (const from of ['diagonal-test.ldr', 'diagonal-test.io']) {
     const solved = await solve(from);
     ok(`${from} closes`, solved.worst, 0, 1e-9);
     same(`${from} writes a file with no marks in it`, marked(solved.file).length, 0);
@@ -415,7 +415,7 @@ if (root) {
     // went in. It is the one thing in the file the answer is not allowed to touch.
     if (solved.fixed.length) {
       const pins = (text) => parseModel(text).filter((l) => l.part === FIXED);
-      const was = pins(Deno.readTextFileSync(from.endsWith('.io') ? 'diagonales.ldr' : from));
+      const was = pins(Deno.readTextFileSync(from.endsWith('.io') ? 'diagonal-test.ldr' : from));
       const now = pins(solved.text);
       ok(`${from} never moves a fixed hole`,
         Math.max(...now.map((l, i) => Math.hypot(l.t[0] - was[i].t[0], l.t[2] - was[i].t[2]))), 0, 0);
@@ -433,7 +433,7 @@ if (root) {
         .flat().filter((l) => l.part).map((l) => [l.part, l.t, l.m]));
     };
     if (solved.bodies.some((b) => b.submodel)) {
-      const before = Deno.readTextFileSync(from.endsWith('.io') ? 'diagonales.ldr' : from);
+      const before = Deno.readTextFileSync(from.endsWith('.io') ? 'diagonal-test.ldr' : from);
       same(`${from} leaves the inside of a submodel alone`, inside(solved.text), inside(before));
       // Including when the marks come off: a pin inside a submodel is a part of the
       // build, and taking it out would leave a hole where a pin has to go.
