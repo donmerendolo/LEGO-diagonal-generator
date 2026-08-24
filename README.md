@@ -58,7 +58,7 @@ deno run -A tools/holes.js      # holes.js — every hole in the library, for th
 
 ## Check out [LEGO chain generator](https://donmerendolo.github.io/LEGO-chain-generator/) too
 
-My other tool for making chains, source code in: [donmerendolo/LEGO-chain-generator](https://github.com/donmerendolo/LEGO-chain-generator).
+My other tool for making chains, source code in [donmerendolo/LEGO-chain-generator](https://github.com/donmerendolo/LEGO-chain-generator).
 
 ---
 
