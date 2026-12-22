@@ -10,7 +10,7 @@ import { apply, mul, parseModel, rotAbout, rotY, unit, writeModel } from './ldra
 import { colourName, describe, findLibrary, holesOf, isHole, NOT_HOLE } from './library.js';
 import { run } from './diagonal.js';
 import { withoutHidden } from './io.js';
-import { FIXED, JOINT, moved, readModel, report, solveModel, withoutMarks } from './model.js';
+import { FIXED, frameOf, JOINT, moved, readModel, report, solveModel, withoutMarks } from './model.js';
 import { solvePlanar } from './solve.js';
 
 const deg = (rad) => rad * 180 / Math.PI;
@@ -117,6 +117,20 @@ for (const flip of [1, -1]) {
   const ways = (b) => free[b].reduce((s, v) => s + v, 0);
   ok('a part the marks never reached has all three', ways(2), 3, 1e-4);
   ok('and the triangle has none to give', ways(0) + ways(1), 0, 1e-4);
+}
+
+// Drawn in one straight line, no turn closes the gap to first order, and it still has
+// to be found. And when the arms really are too short, the nudge that finds it must not
+// be a reason to bend the model for nothing, nor to touch a part nobody marked.
+for (const [apartBy, gap] of [[200, 0], [300, 60]]) {
+  const bodies = [{ c: [0, 0], lever: 120, turnOnly: true },
+    { c: [0, apartBy], lever: 120, turnOnly: true }, { c: [500, 0] }];
+  const { q, error } = solvePlanar(bodies, [{
+    a: { body: 0, c: bodies[0].c, p: [0, 120] },
+    b: { body: 1, c: bodies[1].c, p: [0, apartBy - 120] } }]);
+  ok(`two arms in line, ${apartBy} apart, end up as near as they can`, error[0], gap, 1e-6);
+  ok('and the part beside them stays put', Math.hypot(...q[2]), 0, 0);
+  if (gap) ok('and arms too short stay straight', Math.hypot(q[0][2], q[1][2]), 0, 0);
 }
 
 // ---------- the transformation ----------
@@ -335,6 +349,35 @@ const table = {
   same('and two of them have nowhere once it is hidden', not.stray.length, 2);
   same('but the part is still in what comes out',
     parseModel(not.text).filter((l) => l.part === '41239.dat').length, 3);
+}
+
+// A name is matched loosely and written back exactly: two spaces and capitals are how
+// it was called, and a reference that lost them would point at nothing. The submodel is
+// two beams deep, held by a pin in each, one above the other: one hinge, so it swings.
+{
+  const pin = '0 -1 0 1 0 0 0 0 1', flat = '1 0 0 0 1 0 0 0 1';
+  const { text, bodies, worst } = solveModel(['0 FILE t',
+    `1 71 0 0 0 ${flat} My  Sub.ldr`,
+    `1 71 100 0 0 ${flat} 32524.dat`,
+    `1 0 0 0 -60 ${pin} 18651.dat`,
+    `1 0 0 20 -60 ${pin} 18651.dat`,
+    `1 0 100 0 -60 ${pin} 18651.dat`,
+    `1 4 0 0 60 ${pin} 3749.dat`,
+    `1 4 100 0 60 ${pin} 3749.dat`,
+    '0 FILE My  Sub.ldr',
+    `1 71 0 0 0 ${flat} 32524.dat`,
+    `1 71 0 20 0 ${flat} 32524.dat`].join('\n'), table);
+  same('a submodel with two spaces in its name is found', bodies[0].submodel, true);
+  same('and its name comes out as it went in', /^1 .* My  Sub\.ldr$/m.test(text), true);
+  same('two pins on one axis leave it its turn', !!bodies[0].turnOnly && !bodies[0].fixed, true);
+  ok('so the joint closes', worst, 0, 1e-9);
+}
+
+// Half a degree is a tilt and not a rounding error; a millionth is the other way about.
+for (const [tilt, upright] of [[0.5 * Math.PI / 180, false], [1e-6, true]]) {
+  const m = mul(rotAbout([1, 0, 0], tilt), [0, -1, 0, 1, 0, 0, 0, 0, 1]);
+  same(`a tilt of ${tilt.toFixed(6)} rad is ${upright ? 'none' : 'kept'}`,
+    frameOf([{ m, t: [0, 0, 0] }]).axis[2] === 0, upright);
 }
 
 // No list of primitives can cover a part that builds its hole out of shapes with no

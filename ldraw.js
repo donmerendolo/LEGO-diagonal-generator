@@ -17,6 +17,11 @@ const num = (v) => {
   return Object.is(r, -0) ? '0' : String(r);
 };
 
+// What a file is looked up by. LDraw does not care about case or which way a slash
+// leans, so neither can this — but the name as written is what goes back out, because
+// whatever opens the answer may well care.
+export const nameKey = (name) => name.replace(/\\/g, '/').replace(/\s+/g, ' ').toLowerCase();
+
 // Every line comes back, so the file can be written out again with the ones
 // nobody moved left exactly as they were.
 export function parseModel(text) {
@@ -25,13 +30,13 @@ export function parseModel(text) {
     if (f[0] !== '1' || f.length < 15) return { raw };
     const v = f.slice(2, 14).map(Number);
     if (v.some(Number.isNaN)) return { raw };
-    return { raw, colour: +f[1], t: v.slice(0, 3), m: v.slice(3, 12),
-             part: f.slice(14).join(' ').replace(/\\/g, '/').toLowerCase() };
+    const name = raw.trim().match(/^(?:\S+\s+){14}(.+)$/)[1];
+    return { raw, colour: +f[1], t: v.slice(0, 3), m: v.slice(3, 12), name, part: nameKey(name) };
   });
 }
 
 export const formatLine = (l) =>
-  ['1', l.colour, ...l.t.map(num), ...l.m.map(num), l.part].join(' ');
+  ['1', l.colour, ...l.t.map(num), ...l.m.map(num), l.name ?? l.part].join(' ');
 
 export const writeModel = (lines) =>
   lines.map((l) => (l.part ? formatLine(l) : l.raw)).join('\n');

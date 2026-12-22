@@ -12,10 +12,11 @@
 // The long one is long on purpose: the short pins change colour with every joint,
 // and a mark that means something else entirely should not be one more colour among
 // them. Its own colour means nothing — it is nailed down wherever you put it. One of
-// them leaves the part free to swing about that hole, two fix it still, which is the
-// same thing two real pins do and needs no second idea.
+// them leaves the part free to swing about that hole, two fix it still — unless they are
+// on one axis, which is still one hinge — and that is the same thing two real pins do
+// and needs no second idea.
 
-import { apply, cross, dot, mul, parseModel, rotAbout, unit, writeModel } from './ldraw.js';
+import { apply, cross, dot, mul, nameKey, parseModel, rotAbout, unit, writeModel } from './ldraw.js';
 import { assignMarkers, leverOf } from './marks.js';
 import { solvePlanar } from './solve.js';
 
@@ -32,7 +33,7 @@ export function readModel(text) {
   let name = '', main = null;
   for (const line of lines) {
     const said = line.raw.trim().match(/^0\s+FILE\s+(.+?)\s*$/i);
-    if (said) { name = said[1].toLowerCase(); main ??= name; blocks.set(name, []); continue; }
+    if (said) { name = nameKey(said[1]); main ??= name; blocks.set(name, []); continue; }
     if (!blocks.has(name)) blocks.set(name, []);
     blocks.get(name).push(line);
   }
@@ -93,9 +94,9 @@ const AXIS_TOL = Math.cos(Math.PI / 180);   // a degree, far looser than Studio 
 // Studio writes six decimals, so a mark meant to stand straight up comes back a
 // ten-millionth off it. Within a hair of one of the model's own axes it *is* that
 // axis: taking the exact one keeps the numbers in the file clean and leaves an
-// upright model coming out exactly as it did before any of this. A real tilt is
-// thousands of times further away than this.
-const SQUARE = 1e-4;
+// upright model coming out exactly as it did before any of this. What is compared is a
+// cosine, which hardly changes near an axis: this is under a hundredth of a degree.
+const SQUARE = 1e-8;
 const square = (a) => {
   const i = a.findIndex((v) => Math.abs(Math.abs(v) - 1) < SQUARE);
   return i < 0 ? a : a.map((v, k) => (k === i ? Math.sign(v) : 0));
@@ -221,13 +222,15 @@ export function solveModel(text, library, hidden = new Set()) {
 
   // Being fixed is not an equation, it is a freedom the part does not have. One pin
   // leaves it its angle, and about that pin rather than about its own origin; two
-  // leave it nothing. Which is why a fixed part comes back out of here with its line
+  // leave it nothing, as long as they are two different places across the plane: one
+  // above the other they are the same hinge twice. Which is why a fixed part comes back out of here with its line
   // untouched to the last digit, whatever the rest of the model would have preferred.
   for (const b of bodies) {
-    if (b.pinned.length >= 2) { b.fixed = true; continue; }
-    if (b.pinned.length !== 1) continue;
+    if (!b.pinned.length) continue;
+    const pins = b.pinned.map((m) => flat(frame, m.t));
+    if (pins.some((p) => Math.hypot(p[0] - pins[0][0], p[1] - pins[0][1]) > 1)) { b.fixed = true; continue; }
     b.turnOnly = true;
-    b.c = flat(frame, b.pinned[0].t);
+    b.c = pins[0];
     b.lever = leverOf(b.holes.length ? b.holes : [{ x: b.c[0], z: b.c[1] }], { x: b.c[0], z: b.c[1] });
   }
 

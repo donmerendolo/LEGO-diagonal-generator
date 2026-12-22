@@ -176,7 +176,8 @@ function render() {
     const along = (d) => [c[0] + d * Math.cos(p.turn), c[1] - d * Math.sin(p.turn)];
     if (held.length < 2) {
       const at = along(80);
-      svg += `<line x1="${c[0]}" y1="${c[1]}" x2="${at[0]}" y2="${at[1]}"
+      // Not something to click: it starts on a hole and can run across several.
+      svg += `<line pointer-events="none" x1="${c[0]}" y1="${c[1]}" x2="${at[0]}" y2="${at[1]}"
                 stroke="#2e7de9" stroke-width="2"/>
               <circle data-rot="${state.selected}" cx="${at[0]}" cy="${at[1]}" r="9" fill="#fff"
                 stroke="#2e7de9" stroke-width="3" style="cursor:grab"/>`;
@@ -204,6 +205,10 @@ function buildPalette() {
     `<button data-spec="${i}" title="${spec.what}">${picture(spec)}${label(spec)}</button>`).join('');
 }
 
+// A field somebody is typing in is theirs until they leave it. Written back on every
+// key, a "-" or a "0." is gone before the digit that would have made it a number.
+const show = (id, value) => { if (document.activeElement !== $(id)) $(id).value = value; };
+
 function renderPanels() {
   for (const b of $('tools').children) b.classList.toggle('on', b.dataset.tool === state.tool);
   for (const b of $('flags').children) b.classList.toggle('on', b.dataset.lang === lang);
@@ -214,10 +219,12 @@ function renderPanels() {
   const p = state.parts[state.selected];
   $('insp').disabled = !p;
   if (p) {
-    $('i-angle').value = +(p.turn * 180 / Math.PI).toFixed(1);
-    $('i-level').value = p.level;
+    show('i-angle', +(p.turn * 180 / Math.PI).toFixed(1));
+    show('i-level', p.level);
   }
-  $('tolerance').value = state.tolerance;
+  // Held at two holes it cannot turn, which is why it has no handle either.
+  $('i-angle').disabled = holdsOn(state.selected).length > 1;
+  show('tolerance', state.tolerance);
   $('stats').innerHTML = statsHTML();
 }
 
@@ -347,6 +354,8 @@ function remember() {
 
 function step(from, to) {
   if (!from.length) return;
+  // Out of the field first, so it shows what came back and typing on is a new step.
+  if (document.activeElement?.type === 'number') document.activeElement.blur();
   to.push(snapshot());
   restore(from.pop());
   recompute();
@@ -390,6 +399,12 @@ function useTool(part, hole) {
 // by however far the pointer has gone round since, not round to meet it. Grab the
 // middle of a beam and it does not leap a quarter turn first.
 const bearing = (c, at) => -Math.atan2(at[1] - c[1], at[0] - c[0]);
+// A part turned some other way than by the solver is put back on the pin it hangs from.
+function seat(p, pivot) {
+  const now = holeAt(p, pivot.hole);
+  p.x += pivot.anchor[0] - now[0];
+  p.z += pivot.anchor[1] - now[1];
+}
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const centreOf = (g) => (g.pivot ? g.pivot.anchor
   : [state.parts[g.part].x, state.parts[g.part].z]);
@@ -448,11 +463,7 @@ function flipPart(i) {
   const p = state.parts[i];
   const pivot = holdsOn(i).length === 1 ? holdsOn(i)[0] : null;
   p.flip = !p.flip;
-  if (pivot) {
-    const now = holeAt(p, pivot.hole);
-    p.x += pivot.anchor[0] - now[0];
-    p.z += pivot.anchor[1] - now[1];
-  }
+  if (pivot) seat(p, pivot);
   // Any other pins on it have moved with their holes, and go where the holes went.
   for (const h of state.holds) if (h.part === i) h.anchor = holeAt(p, h.hole);
   recompute();
@@ -467,11 +478,7 @@ function turnBy(g, at, ev) {
   // The pin stays where it is, so the part is put back on it. Done here and not
   // left to Newton, which would drag it back afterwards and make the way there a
   // wander rather than a swing.
-  if (g.pivot) {
-    const now = holeAt(p, g.pivot.hole);
-    p.x += g.pivot.anchor[0] - now[0];
-    p.z += g.pivot.anchor[1] - now[1];
-  }
+  if (g.pivot) seat(p, g.pivot);
   recompute();
 }
 
@@ -547,7 +554,6 @@ board.addEventListener('pointerdown', (ev) => {
   const part = ev.target.closest('[data-p]');
   if (flip) { flipPart(+flip.dataset.flip); return; }
   if (rot) {
-    remember();
     const part = +rot.dataset.rot, held = holdsOn(part);
     pending = { turning: grip(part, held.length === 1 ? held[0] : null, atPointer(ev)) };
     return;
@@ -574,10 +580,11 @@ globalThis.addEventListener('pointermove', (ev) => {
   const at = atPointer(ev);
 
   // A part taken from the panel does not exist yet. It is made the moment the
-  // gesture turns into a drag, under the pointer, and from there it is an ordinary
-  // part being dragged: same threshold, same snapping, same one step to undo.
+  // pointer reaches the board, under it, and from there it is an ordinary part being
+  // dragged: same snapping, same one step to undo.
   if (pending.spec !== undefined) {
-    if (Math.hypot(at[0] - pending.from[0], at[1] - pending.from[1]) < 6) return;
+    if (!board.contains(ev.target)) return;
+    tookPart = true;
     remember();
     const [x, z] = snapPoint(at, ev);
     state.parts.push({ spec: CATALOGUE[pending.spec], level: 0, turn: 0, flip: false, x, z });
@@ -586,6 +593,9 @@ globalThis.addEventListener('pointermove', (ev) => {
     pending = { part: state.selected, hole: null, from: at, moved: true,
                 was: [x, z], held: [], anchors: [] };
   }
+
+  // Remembered once it moves, so a press on the handle that turns nothing costs nothing.
+  if (pending.turning && !pending.moved) { pending.moved = true; remember(); }
 
   // Taking hold of the handle is already the whole gesture; taking hold of a part is
   // only a gesture once it has gone somewhere, or every click on a hole would count
@@ -649,6 +659,8 @@ board.addEventListener('wheel', (ev) => {
 }, { passive: false });
 
 globalThis.addEventListener('keydown', (ev) => {
+  // Not halfway through a gesture: the part in hand could be gone by the next move.
+  if (pending) return;
   const typing = /input|select|textarea/i.test(ev.target.tagName);
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
     ev.preventDefault();
@@ -666,18 +678,22 @@ globalThis.addEventListener('keydown', (ev) => {
 
 // Two ways to the same thing, because both are the obvious one to somebody: drag it
 // where you want it, or click and let it land in the middle of what you are looking
-// at. A drag takes over the gesture, so the click that would have followed it never
-// comes and nothing is added twice.
+// at. A drag that comes back to the button it left still ends in a click, so whether it
+// already made its part is kept, and nothing is added twice.
+//
+// Dragging is the mouse's alone: a finger moving over the panel is scrolling it.
+let tookPart = false;
 $('partPick').addEventListener('dragstart', (ev) => ev.preventDefault());
 $('partPick').addEventListener('pointerdown', (ev) => {
+  tookPart = false;
   const b = ev.target.closest('[data-spec]');
-  if (!b || ev.button === 2) return;
-  pending = { spec: +b.dataset.spec, from: atPointer(ev) };
+  if (!b || ev.button === 2 || ev.pointerType !== 'mouse') return;
+  pending = { spec: +b.dataset.spec };
 });
 
 $('partPick').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-spec]');
-  if (!b) return;
+  if (!b || (tookPart && ev.detail)) return;     // a click from the keyboard has no detail
   remember();
   // Staggered, because parts dropped exactly on top of each other are both
   // impossible to grab and impossible to tell apart once exported.
@@ -720,23 +736,34 @@ function removePart() {
 }
 
 $('i-del').onclick = removePart;
-// Remembered when the field is entered rather than on every keystroke, so typing
-// "135" is one step back and not three.
-for (const id of ['i-angle', 'i-level']) $(id).addEventListener('focus', remember);
-$('i-angle').addEventListener('input', () => {
-  state.parts[state.selected].turn = +$('i-angle').value * Math.PI / 180;
+// Remembered at the first key rather than at every one, so typing "135" is one step
+// back and not three, and only looking into the field is none. Something half typed
+// reads as empty, and is left alone until it is a number.
+function onNumber(id, set) {
+  let typed = false;
+  $(id).addEventListener('focus', () => { typed = false; });
+  $(id).addEventListener('blur', render);        // back to what the model says
+  $(id).addEventListener('input', () => {
+    if ($(id).value === '') return;
+    if (!typed) { typed = true; remember(); }
+    set(state.parts[state.selected], +$(id).value);
+  });
+}
+onNumber('i-angle', (p, value) => {
+  p.turn = value * Math.PI / 180;
+  const held = holdsOn(state.selected);
+  if (held.length) seat(p, held[0]);
   recompute();
 });
-$('i-level').addEventListener('input', () => {
-  state.parts[state.selected].level = +$('i-level').value;
-  render();
-});
+onNumber('i-level', (p, value) => { p.level = value; render(); });
 $('snap').onchange = () => { state.snap = $('snap').value; render(); };
 $('tolerance').addEventListener('input', () => {
-  state.tolerance = Math.max(0, +$('tolerance').value || 0);
+  if ($('tolerance').value === '') return;
+  state.tolerance = Math.max(0, +$('tolerance').value);
   localStorage.setItem('tolerance', state.tolerance);
   render();
 });
+$('tolerance').addEventListener('blur', render);
 $('undo').onclick = () => step(past, future);
 $('redo').onclick = () => step(future, past);
 $('reset').onclick = () => {

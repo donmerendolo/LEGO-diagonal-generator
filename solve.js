@@ -159,7 +159,39 @@ function freedom(A, n, bodies) {
 export function solvePlanar(bodies, constraints, { iters = 80, tol = 1e-20, loose = false } = {}) {
   const n = bodies.length * 3;
   const arm = bodies.map(reach);
-  const q = bodies.map(() => [0, 0, 0]);
+  let found = descend(bodies.map(() => [0, 0, 0]), bodies, constraints, arm, iters, tol);
+
+  // Parts drawn in one straight line can be stuck without being impossible: the gap
+  // runs along the line, turning moves a hole across it, and so to first order no turn
+  // helps at all. A nudge off the line is enough to see the way. Only the parts of a
+  // joint left open get one, each by its own amount so that they do not all turn alike,
+  // and the answer is taken only if it is a better one.
+  const open = constraints.filter((k, i) => weight(k) === 1 && Math.hypot(...found.r[i]) > OPEN);
+  if (open.length) {
+    const start = found.q.map((v) => [...v]);
+    for (const i of new Set(open.flatMap((k) => [k.a.body, k.b.body])))
+      if (i !== null && !bodies[i].fixed) start[i][2] += 0.01 * (1 + (i % 7) / 10);
+    const nudged = descend(start, bodies, constraints, arm, iters, tol);
+    if (nudged.best < found.best * 0.99) found = nudged;
+  }
+
+  const { q, r } = found;
+  return {
+    q,
+    error: r.map(([x, z]) => Math.hypot(x, z)),
+    // Asked for, not always: it is a solve per unknown, and the board redraws this
+    // on every frame of a drag where nobody is reading it.
+    free: loose ? freedom(normal(q, r, bodies, constraints, arm, n).A, n, bodies) : null,
+  };
+}
+
+// How far apart, in LDU, a joint has to end up before it counts as not closed. Well
+// above what the pull of a pointer costs one, well below anything you could see.
+const OPEN = 0.01;
+
+// Newton from one starting point, until it closes or there is nothing left to gain.
+function descend(q, bodies, constraints, arm, iters, tol) {
+  const n = bodies.length * 3;
   let r = residuals(q, constraints), best = cost(r, constraints);
   let lambda = 1e-6;
 
@@ -188,11 +220,5 @@ export function solvePlanar(bodies, constraints, { iters = 80, tol = 1e-20, loos
     if (!stepped) break;                 // nothing left to gain
   }
 
-  return {
-    q,
-    error: residuals(q, constraints).map(([x, z]) => Math.hypot(x, z)),
-    // Asked for, not always: it is a solve per unknown, and the board redraws this
-    // on every frame of a drag where nobody is reading it.
-    free: loose ? freedom(normal(q, r, bodies, constraints, arm, n).A, n, bodies) : null,
-  };
+  return { q, r, best };
 }

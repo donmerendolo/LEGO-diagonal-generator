@@ -10,8 +10,7 @@ const STRINGS = {
     source: 'Source',
     chain: 'Chain generator',
     working: 'Reading the part library…',
-    tooMany: 'More than {n} joints: two of them share a colour, and the .ldr cannot tell ' +
-             'them apart.',
+    tooMany: 'More than {n} joints: some of them share a colour.',
     board: 'Board', angle: 'Angle', level: 'Level (vertical axis)', remove: 'Remove',
     selected: 'Selected part', result: 'Result', tolerance: 'Red past (mm)',
     flip: 'Turned over',
@@ -30,7 +29,7 @@ const STRINGS = {
     source: 'Código',
     chain: 'Generador de cadenas',
     working: 'Leyendo la librería de piezas…',
-    tooMany: 'Más de {n} uniones: dos comparten color y el .ldr no puede distinguirlas.',
+    tooMany: 'Más de {n} uniones: algunas comparten color.',
     board: 'Tablero', angle: 'Ángulo', level: 'Nivel (eje vertical)', remove: 'Quitar',
     selected: 'Pieza seleccionada', result: 'Resultado', tolerance: 'Rojo a partir de (mm)',
     flip: 'Del revés',
