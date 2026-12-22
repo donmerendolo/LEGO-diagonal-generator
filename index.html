@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LEGO diagonal generator</title>
+<meta name="description" content="Join LEGO Technic beams at any angle: mark which holes go together and get every part's exact position as an .ldr for Studio.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M8 24 24 8' stroke='%232e7de9' stroke-width='13' stroke-linecap='round'/><circle cx='8' cy='24' r='3' fill='white'/><circle cx='24' cy='8' r='3' fill='white'/></svg>">
 <style>
   :root { --line:#cbd6e2; --ink:#1e2c3a; --sky:#2e7de9; }
   * { box-sizing: border-box; }
@@ -47,10 +49,7 @@
            user-select:none; -webkit-user-select:none; -webkit-user-drag:none; }
   #board.panning, #board.panning * { cursor:grabbing; }
 
-  #flags { display:flex; gap:6px; margin-bottom:14px; }
-  #flags button { padding:2px; border:2px solid var(--line); border-radius:6px; background:#fff;
-                  cursor:pointer; line-height:0; opacity:0.45; }
-  #flags button.on { opacity:1; border-color:var(--sky); }
+  #lang { width:100%; margin-bottom:14px; }
 
   .pick { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   .pick button { border:2px solid var(--line); border-radius:12px; background:#fff; cursor:pointer;
@@ -65,7 +64,7 @@
   #tools { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   #tools button { border:2px solid var(--line); border-radius:12px; background:#fff; cursor:pointer;
                   padding:8px 4px; font:inherit; font-size:12px; line-height:1.2; }
-  #tools button.on { border-color:var(--sky); background:#eaf2ff; }
+  #tools button[aria-pressed=true] { border-color:var(--sky); background:#eaf2ff; }
   #tools svg { display:block; margin:0 auto 4px; }
 
   .row { display:flex; align-items:center; gap:6px; margin:6px 0; font-size:13px; }
@@ -80,16 +79,21 @@
   button.big:disabled { opacity:0.4; cursor:default; }
   .foot .big:first-child { margin-top:0; }
   .foot .big:last-child { margin-bottom:0; }
-  #file { display:none; }
+  /* Out of sight and not display:none, which would put it out of reach of the keyboard. */
+  #file { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+  #file + .big { margin-top:0; }
+  #file:focus-visible + .big { outline:2px solid var(--sky); outline-offset:2px; }
   .hint { display:block; font-size:12px; color:#6d7d8f; text-align:center; }
   .foot .hint + .hint { margin-top:8px; }
-  main { position:relative; }
-  #sheet { position:absolute; inset:0; background:#fff; padding:16px 16px 16px 20px;
+  /* A dialog, so Escape, the focus and keeping the rest out of reach are the browser's
+     job. Where the board is, which is the gap the two side panels leave. */
+  #sheet { inset:0 250px 0 190px; width:auto; height:auto; max-width:none; max-height:none;
+           margin:0; border:0; color:inherit; background:#fff; padding:16px 16px 16px 20px;
            overflow:auto; }
   /* The report is the whole answer, so on a phone it gets the whole screen and not
      the two fifths of it the board happens to be sitting in. After the rule it
      overrides, because they are the same weight and the last one wins. */
-  @media (max-width: 740px) { #sheet { position:fixed; z-index:1; } }
+  @media (max-width: 740px) { #sheet { inset:0; } }
   #output { margin:0; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             white-space:pre; }
   #close { position:absolute; top:8px; right:12px; border:0; background:none; cursor:pointer;
@@ -104,25 +108,18 @@
 
 <aside>
   <div class="scroll">
-    <div id="flags">
-      <button data-lang="en" title="English"><svg width="26" height="13" viewBox="0 0 60 30">
-        <rect width="60" height="30" fill="#012169"/>
-        <path d="M0,0 60,30 M60,0 0,30" stroke="#fff" stroke-width="6"/>
-        <path d="M0,0 60,30 M60,0 0,30" stroke="#C8102E" stroke-width="2.5"/>
-        <path d="M30,0 V30 M0,15 H60" stroke="#fff" stroke-width="10"/>
-        <path d="M30,0 V30 M0,15 H60" stroke="#C8102E" stroke-width="6"/></svg></button>
-      <button data-lang="es" title="Español"><svg width="26" height="13" viewBox="0 0 60 30">
-        <rect width="60" height="30" fill="#AA151B"/>
-        <rect y="7.5" width="60" height="15" fill="#F1BF00"/></svg></button>
-    </div>
+    <select id="lang" aria-label="Language / Idioma">
+      <option value="en" lang="en">English</option>
+      <option value="es" lang="es">Español</option>
+    </select>
 
     <h2 data-i18n="parts"></h2>
     <div class="pick" id="partPick"></div>
   </div>
 
   <div class="foot">
-    <label class="big" for="file" data-i18n="open"></label>
     <input type="file" id="file" accept=".ldr,.io,.mpd">
+    <label class="big" for="file" data-i18n="open"></label>
     <!-- GitHub rather than the file beside this one: served from Pages a .md is raw
          text, and on GitHub it is a page. -->
     <a class="hint" data-i18n="howTo" target="_blank" rel="noopener"
@@ -143,10 +140,10 @@
 
   <!-- What opening a model from Studio has to say. Over the board rather than
        squeezed into a side panel, because a report in columns needs the width. -->
-  <div id="sheet" hidden>
-    <button id="close" title="×">×</button>
+  <dialog id="sheet" aria-labelledby="output">
+    <button id="close" data-i18n-label="close">×</button>
     <pre id="output"></pre>
-  </div>
+  </dialog>
 </main>
 
 <aside>
@@ -170,13 +167,13 @@
 
     <fieldset id="insp" disabled>
       <h2 data-i18n="selected"></h2>
-      <div class="row"><span data-i18n="angle"></span><input id="i-angle" type="number" step="1"></div>
-      <div class="row"><span data-i18n="level"></span><input id="i-level" type="number" step="1"></div>
+      <div class="row"><label for="i-angle" data-i18n="angle"></label><input id="i-angle" type="number" step="1"></div>
+      <div class="row"><label for="i-level" data-i18n="level"></label><input id="i-level" type="number" step="1"></div>
       <button class="big" id="i-del" data-i18n="remove"></button>
     </fieldset>
 
     <h2 data-i18n="board"></h2>
-    <div class="row"><span data-i18n="snap"></span>
+    <div class="row"><label for="snap" data-i18n="snap"></label>
       <select id="snap">
         <option value="stud" data-i18n="snapStud"></option>
         <option value="half" data-i18n="snapHalf"></option>
@@ -188,7 +185,7 @@
     </div>
 
     <h2 data-i18n="result"></h2>
-    <div class="row"><span data-i18n="tolerance"></span>
+    <div class="row"><label for="tolerance" data-i18n="tolerance"></label>
       <input id="tolerance" type="number" min="0" step="0.01"></div>
     <div id="stats"></div>
   </div>

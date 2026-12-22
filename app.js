@@ -25,8 +25,8 @@ const JOINTS = [
 ];
 
 const state = {
-  parts: [],        // { spec, x, z, turn, level, flip }
-  joints: [],       // { a: {part, hole}, b: {part, hole} }
+  parts: [],        // { id, spec, x, z, turn, level, flip }
+  joints: [],       // { a: {part, hole}, b: {part, hole} }, a part being its id
   holds: [],        // { part, hole, anchor: [x, z] }
   tool: 'join',
   armed: null,      // the first hole of a join not finished yet
@@ -37,6 +37,10 @@ const state = {
   result: null,
 };
 const view = { x: -400, y: -300, w: 800, h: 600 };
+
+// Everything that points at a part does it by id, so taking one away leaves what points
+// at the others alone.
+const partOf = (id) => state.parts.find((p) => p.id === id);
 
 const ink = (i) => JOINTS[i % JOINTS.length][1];
 const jointAt = (part, hole) => state.joints.findIndex((j) =>
@@ -144,7 +148,8 @@ const label = (spec) => spec.what.replace(/^Beam /, '').replace(/(Bent) [\d.]+$/
 function render() {
   let svg = '';
 
-  for (const [i, p] of state.parts.entries()) {
+  for (const p of state.parts) {
+    const i = p.id;
     const deg = -p.turn * 180 / Math.PI;
     svg += `<g data-p="${i}" style="cursor:grab" transform="translate(${p.x},${p.z})
               rotate(${deg})${p.flip ? ' scale(1,-1)' : ''}">
@@ -169,7 +174,7 @@ function render() {
   // is the line it flips the part about — pointing both ways, because it goes back
   // the same way it came. It rides on the handle's arm so it stays the same gesture
   // wherever the part has got to.
-  const p = state.parts[state.selected];
+  const p = partOf(state.selected);
   if (p) {
     const held = holdsOn(state.selected);
     const c = held.length === 1 ? held[0].anchor : [p.x, p.z];
@@ -210,13 +215,12 @@ function buildPalette() {
 const show = (id, value) => { if (document.activeElement !== $(id)) $(id).value = value; };
 
 function renderPanels() {
-  for (const b of $('tools').children) b.classList.toggle('on', b.dataset.tool === state.tool);
-  for (const b of $('flags').children) b.classList.toggle('on', b.dataset.lang === lang);
+  for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.tool === state.tool);
   $('undo').disabled = !past.length;
   $('redo').disabled = !future.length;
   $('snap').value = state.snap;
 
-  const p = state.parts[state.selected];
+  const p = partOf(state.selected);
   $('insp').disabled = !p;
   if (p) {
     show('i-angle', +(p.turn * 180 / Math.PI).toFixed(1));
@@ -253,12 +257,15 @@ function statsHTML() {
 // than a sketch waiting for a button to be pressed.
 function recompute() {
   const parts = state.parts;
+  // The solver knows bodies by position, and this is the one place that has to.
+  const index = new Map(parts.map((p, i) => [p.id, i]));
+  const bodyOf = (id) => bodies[index.get(id)];
   const bodies = parts.map((p) => ({ c: [p.x, p.z], lever: leverFor(p, [p.x, p.z]) }));
-  const term = (e) => ({ body: e.part, c: bodies[e.part].c, p: holeAt(parts[e.part], e.hole) });
+  const term = (e) => ({ body: index.get(e.part), c: bodyOf(e.part).c, p: holeAt(partOf(e.part), e.hole) });
 
   // A part being placed rather than pulled is not solved for at all: it is already
   // exactly where you put it, and the rest of the model is what has to give.
-  if (state.drag && !state.drag.to) bodies[state.drag.part].fixed = true;
+  if (state.drag && !state.drag.to) bodyOf(state.drag.part).fixed = true;
 
   // Being held is not a constraint the solver weighs against the others either, it
   // is a freedom the part does not have: one pin leaves it its angle and nothing
@@ -266,12 +273,12 @@ function recompute() {
   // at all. Its pins let go only while it is the one being dragged.
   for (const h of state.holds) {
     if (h.part === state.drag?.part) continue;
-    const b = bodies[h.part];
+    const b = bodyOf(h.part);
     if (b.held) { b.held = 2; b.fixed = true; b.turnOnly = false; continue; }
     b.held = 1;
     b.turnOnly = true;
     b.c = [...h.anchor];
-    b.lever = leverFor(parts[h.part], h.anchor);
+    b.lever = leverFor(partOf(h.part), h.anchor);
   }
 
   const constraints = state.joints.map((j) => ({ a: term(j.a), b: term(j.b) }));
@@ -283,8 +290,8 @@ function recompute() {
   // weight decides is how much error in a joint the pointer is allowed to buy, and
   // the answer to that should be as near none as it can be.
   if (state.drag?.to) {
-    const c = bodies[state.drag.part].c;
-    constraints.push({ a: { body: state.drag.part, c, p: c },
+    const c = bodyOf(state.drag.part).c;
+    constraints.push({ a: { body: index.get(state.drag.part), c, p: c },
                        b: { body: null, p: state.drag.to }, w: 0.002 });
   }
 
@@ -306,8 +313,8 @@ function recompute() {
   // Measured on the answer and off the drag: what the panel says has to be about
   // what you asked for, not about where your finger is.
   const error = [
-    ...state.joints.map((j) => gap(holeAt(parts[j.a.part], j.a.hole), holeAt(parts[j.b.part], j.b.hole))),
-    ...state.holds.map((h) => gap(holeAt(parts[h.part], h.hole), h.anchor)),
+    ...state.joints.map((j) => gap(holeAt(partOf(j.a.part), j.a.hole), holeAt(partOf(j.b.part), j.b.hole))),
+    ...state.holds.map((h) => gap(holeAt(partOf(h.part), h.hole), h.anchor)),
   ];
   state.result = { error };
   render();
@@ -341,6 +348,25 @@ function restore(shot) {
   state.armed = null;
 }
 
+// The same copy is what a reload comes back to. Written on the way out rather than on
+// every change, and on both events because a phone may never send the second.
+const keep = () => localStorage.setItem('board', snapshot());
+document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+globalThis.addEventListener('pagehide', keep);
+
+// One that will not go back — a part no longer in the palette, say — is given up on, or
+// the page would fail in the same way every time it was opened.
+function reopen() {
+  try {
+    const kept = localStorage.getItem('board');
+    if (kept) restore(kept);
+    recompute();
+  } catch {
+    Object.assign(state, { parts: [], joints: [], holds: [], selected: null });
+    recompute();
+  }
+}
+
 // Called before a change, never after. A step that would repeat the one before it
 // is dropped, which is what stops a click into a number field that changes
 // nothing from costing a press of undo.
@@ -371,7 +397,7 @@ function useTool(part, hole) {
     remember();
     const had = holdAt(part, hole);
     if (had >= 0) state.holds.splice(had, 1);
-    else state.holds.push({ part, hole, anchor: holeAt(state.parts[part], hole) });
+    else state.holds.push({ part, hole, anchor: holeAt(partOf(part), hole) });
     state.armed = null;
     return;
   }
@@ -393,27 +419,45 @@ function useTool(part, hole) {
   state.armed = { part, hole };
 }
 
-// ---------- turning ----------
+// ---------- gestures ----------
+//
+// Whatever the pointer is in the middle of is one object, and there is only ever one:
+// move(at, ev) for as long as it lasts, and up() if letting go means something. A
+// gesture that turns out to be another one puts that one in its place, so none of them
+// has to carry fields that only make sense to the rest.
+let gesture = null;
+const become = (next, at, ev) => { gesture = next; next.move(at, ev); };
 
 // Turning follows the pointer from wherever it was taken hold of: the part swings
 // by however far the pointer has gone round since, not round to meet it. Grab the
 // middle of a beam and it does not leap a quarter turn first.
 const bearing = (c, at) => -Math.atan2(at[1] - c[1], at[0] - c[0]);
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
 // A part turned some other way than by the solver is put back on the pin it hangs from.
 function seat(p, pivot) {
   const now = holeAt(p, pivot.hole);
   p.x += pivot.anchor[0] - now[0];
   p.z += pivot.anchor[1] - now[1];
 }
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const centreOf = (g) => (g.pivot ? g.pivot.anchor
-  : [state.parts[g.part].x, state.parts[g.part].z]);
 
-function grip(part, pivot, at) {
-  const g = { part, pivot };
-  g.was = state.parts[part].turn;
-  g.from = bearing(centreOf(g), at);
-  return g;
+function turning(id, pivot, from) {
+  const p = partOf(id), was = p.turn;
+  const centre = () => (pivot ? pivot.anchor : [p.x, p.z]);
+  const start = bearing(centre(), from);
+  return {
+    move(at, ev) {
+      p.turn = snapTurn(was + wrap(bearing(centre(), at) - start), ev);
+      // Held still for the solver the same way a dragged part is: you are turning it,
+      // so it goes where you turn it and the rest of the model follows.
+      state.drag = { part: id };
+      // The pin stays where it is, so the part is put back on it. Done here and not
+      // left to Newton, which would drag it back afterwards and make the way there a
+      // wander rather than a swing.
+      if (pivot) seat(p, pivot);
+      recompute();
+    },
+  };
 }
 
 // Carrying a part about. Which of two quite different things that is depends on
@@ -427,27 +471,106 @@ function grip(part, pivot, at) {
 // the joints have the last word. It turns when turning is what it takes to stay
 // joined, and it stops when the linkage stops, instead of tearing away from what it
 // is joined to and leaving the model in a state it could never be built in.
-function carry(g, at, ev) {
-  const p = state.parts[g.part];
-  const raw = [at[0] - g.from[0], at[1] - g.from[1]];
-  // With pins in it, the *travel* is what snaps and not the position: an anchor
-  // that started on a grid point is on one afterwards, and one that never was —
-  // because its hole does not sit on the grid — keeps exactly the offset it had
-  // instead of being dragged onto a line it does not belong on.
-  const shift = g.held.length
-    ? snapPoint(raw, ev)
-    : snapPoint([g.was[0] + raw[0], g.was[1] + raw[1]], ev).map((v, k) => v - g.was[k]);
-  const to = [g.was[0] + shift[0], g.was[1] + shift[1]];
+function carrying(id, from) {
+  const p = partOf(id), was = [p.x, p.z];
+  const held = holdsOn(id), anchors = held.map((h) => h.anchor);
+  return {
+    move(at, ev) {
+      const raw = [at[0] - from[0], at[1] - from[1]];
+      // With pins in it, the *travel* is what snaps and not the position: an anchor
+      // that started on a grid point is on one afterwards, and one that never was —
+      // because its hole does not sit on the grid — keeps exactly the offset it had
+      // instead of being dragged onto a line it does not belong on.
+      const shift = held.length
+        ? snapPoint(raw, ev)
+        : snapPoint([was[0] + raw[0], was[1] + raw[1]], ev).map((v, k) => v - was[k]);
+      const to = [was[0] + shift[0], was[1] + shift[1]];
 
-  if (g.held.length) {
-    p.x = to[0];
-    p.z = to[1];
-    g.held.forEach((h, i) => { h.anchor = [g.anchors[i][0] + shift[0], g.anchors[i][1] + shift[1]]; });
-    state.drag = { part: g.part };
-  } else {
-    state.drag = { part: g.part, to };
-  }
-  recompute();
+      if (held.length) {
+        [p.x, p.z] = to;
+        held.forEach((h, i) => { h.anchor = [anchors[i][0] + shift[0], anchors[i][1] + shift[1]]; });
+        state.drag = { part: id };
+      } else {
+        state.drag = { part: id, to };
+      }
+      recompute();
+    },
+  };
+}
+
+// A hole covers most of a beam, so which one you meant is only known once you either
+// move or let go: a drag is a drag, a tap on a hole is a mark.
+const pressing = (id, hole, from) => ({
+  move(at, ev) {
+    if (Math.hypot(at[0] - from[0], at[1] - from[1]) < 6) return;
+    remember();
+    state.selected = id;
+    state.armed = null;
+    // What a drag means is decided once, here, by what the part is pinned to —
+    // because that is what decides what it is able to do at all.
+    const held = holdsOn(id);
+    become(held.length === 1 ? turning(id, held[0], from) : carrying(id, from), at, ev);
+  },
+  up() {
+    state.selected = id;
+    if (hole !== null) useTool(id, hole);
+  },
+});
+
+// Remembered once it moves, so a press on the handle that turns nothing costs nothing.
+const handling = (id, from) => ({
+  move(at, ev) {
+    const held = holdsOn(id);
+    remember();
+    become(turning(id, held.length === 1 ? held[0] : null, from), at, ev);
+  },
+});
+
+// A part taken from the panel does not exist yet. It is made the moment the pointer
+// reaches the board, under it, and from there it is an ordinary part being dragged:
+// same snapping, same one step to undo.
+const taking = (spec) => ({
+  move(at, ev) {
+    if (!board.contains(ev.target)) return;
+    tookPart = true;
+    remember();
+    addPart(spec, snapPoint(at, ev));
+    state.armed = null;
+    become(carrying(state.selected, at), at, ev);
+  },
+});
+
+function panning(from) {
+  board.classList.add('panning');
+  return {
+    move(_, ev) {
+      slide(ev.clientX - from[0], ev.clientY - from[1]);
+      from = [ev.clientX, ev.clientY];
+      render();
+    },
+  };
+}
+
+// A phone has neither a second mouse button nor a wheel, so two fingers do both jobs:
+// the board follows the middle of them, and grows or shrinks with the distance between
+// them. One finger is left to mean what it means everywhere else.
+const fingers = new Map();
+const spread = () => {
+  const [a, b] = [...fingers.values()];
+  return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], gap: Math.hypot(a[0] - b[0], a[1] - b[1]) };
+};
+
+function pinching() {
+  let was = spread();
+  return {
+    move() {
+      const now = spread();
+      zoomBy(was.gap > 8 && now.gap > 8 ? was.gap / now.gap : 1, atClient(was.at));
+      slide(now.at[0] - was.at[0], now.at[1] - was.at[1]);
+      was = now;
+      render();
+    },
+  };
 }
 
 // Turned over about the line the arrow is drawn on, which is the one through the
@@ -460,25 +583,12 @@ function carry(g, at, ev) {
 // done to keep a joint to the frame where it was, because nothing moved it.
 function flipPart(i) {
   remember();
-  const p = state.parts[i];
+  const p = partOf(i);
   const pivot = holdsOn(i).length === 1 ? holdsOn(i)[0] : null;
   p.flip = !p.flip;
   if (pivot) seat(p, pivot);
   // Any other pins on it have moved with their holes, and go where the holes went.
   for (const h of state.holds) if (h.part === i) h.anchor = holeAt(p, h.hole);
-  recompute();
-}
-
-function turnBy(g, at, ev) {
-  const p = state.parts[g.part];
-  p.turn = snapTurn(g.was + wrap(bearing(centreOf(g), at) - g.from), ev);
-  // Held still for the solver the same way a dragged part is: you are turning it,
-  // so it goes where you turn it and the rest of the model follows.
-  state.drag = { part: g.part };
-  // The pin stays where it is, so the part is put back on it. Done here and not
-  // left to Newton, which would drag it back afterwards and make the way there a
-  // wander rather than a swing.
-  if (g.pivot) seat(p, g.pivot);
   recompute();
 }
 
@@ -501,32 +611,16 @@ function zoomBy(k, at) {
   view.w = w; view.h *= scale;
 }
 
-// A phone has neither a second mouse button nor a wheel, so two fingers do both jobs:
-// the board follows the middle of them, and grows or shrinks with the distance between
-// them. One finger is left to mean what it means everywhere else.
-const fingers = new Map();
-let gesture = null;
-
-const spread = () => {
-  const [a, b] = [...fingers.values()];
-  return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], gap: Math.hypot(a[0] - b[0], a[1] - b[1]) };
-};
-
-function pinch() {
-  const now = spread();
-  const at = atClient(gesture.at);
-  zoomBy(gesture.gap > 8 && now.gap > 8 ? gesture.gap / now.gap : 1, at);
+// The board moved by so many pixels.
+function slide(dx, dy) {
   const perPixel = view.w / board.clientWidth;
-  view.x -= (now.at[0] - gesture.at[0]) * perPixel;
-  view.y -= (now.at[1] - gesture.at[1]) * perPixel;
-  gesture = now;
-  render();
+  view.x -= dx * perPixel;
+  view.y -= dy * perPixel;
 }
 
 // Moving and letting go are listened for on the window, not on the board. The
 // board only hears where a gesture starts; a gesture that ends anywhere else —
 // over a panel, off the edge of the window — still ends.
-let pending = null, panning = null;
 board.addEventListener('contextmenu', (ev) => ev.preventDefault());
 board.addEventListener('dragstart', (ev) => ev.preventDefault());
 
@@ -536,121 +630,46 @@ board.addEventListener('pointerdown', (ev) => {
   // A second finger means the gesture was never about a part. Whatever the first one
   // had hold of, it lets go of it where it is — one step to undo, not a part left
   // halfway to somewhere while the board slides out from under it.
-  if (fingers.size === 2) {
-    pending = panning = state.drag = null;
+  if (fingers.size > 1) {
+    state.drag = null;
     board.classList.remove('panning');
-    gesture = spread();
+    gesture = pinching();
     render();
     return;
   }
-  if (ev.button === 2) {
-    panning = [ev.clientX, ev.clientY];
-    board.classList.add('panning');
-    return;
-  }
+  if (ev.button === 2) { gesture = panning([ev.clientX, ev.clientY]); return; }
   const flip = ev.target.closest('[data-flip]');
   const rot = ev.target.closest('[data-rot]');
   const spot = ev.target.closest('[data-h]');
   const part = ev.target.closest('[data-p]');
-  if (flip) { flipPart(+flip.dataset.flip); return; }
-  if (rot) {
-    const part = +rot.dataset.rot, held = holdsOn(part);
-    pending = { turning: grip(part, held.length === 1 ? held[0] : null, atPointer(ev)) };
-    return;
-  }
-  if (!part) { state.selected = null; state.armed = null; render(); return; }
-  // A hole covers most of a beam, so which one you meant is only known once you
-  // either move or let go: a drag is a drag, a tap on a hole is a mark.
-  pending = { part: +part.dataset.p, hole: spot ? +spot.dataset.h : null,
-              from: atPointer(ev), moved: false };
+  if (flip) flipPart(+flip.dataset.flip);
+  else if (rot) gesture = handling(+rot.dataset.rot, atPointer(ev));
+  else if (part) gesture = pressing(+part.dataset.p, spot ? +spot.dataset.h : null, atPointer(ev));
+  else { state.selected = null; state.armed = null; render(); }
 });
 
 globalThis.addEventListener('pointermove', (ev) => {
   if (fingers.has(ev.pointerId)) fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
-  if (gesture) { if (fingers.size === 2) pinch(); return; }
-  if (panning) {
-    const perPixel = view.w / board.clientWidth;
-    view.x -= (ev.clientX - panning[0]) * perPixel;
-    view.y -= (ev.clientY - panning[1]) * perPixel;
-    panning = [ev.clientX, ev.clientY];
-    render();
-    return;
-  }
-  if (!pending) return;
-  const at = atPointer(ev);
-
-  // A part taken from the panel does not exist yet. It is made the moment the
-  // pointer reaches the board, under it, and from there it is an ordinary part being
-  // dragged: same snapping, same one step to undo.
-  if (pending.spec !== undefined) {
-    if (!board.contains(ev.target)) return;
-    tookPart = true;
-    remember();
-    const [x, z] = snapPoint(at, ev);
-    state.parts.push({ spec: CATALOGUE[pending.spec], level: 0, turn: 0, flip: false, x, z });
-    state.selected = state.parts.length - 1;
-    state.armed = null;
-    pending = { part: state.selected, hole: null, from: at, moved: true,
-                was: [x, z], held: [], anchors: [] };
-  }
-
-  // Remembered once it moves, so a press on the handle that turns nothing costs nothing.
-  if (pending.turning && !pending.moved) { pending.moved = true; remember(); }
-
-  // Taking hold of the handle is already the whole gesture; taking hold of a part is
-  // only a gesture once it has gone somewhere, or every click on a hole would count
-  // as a drag of nothing.
-  if (!pending.turning) {
-    if (!pending.moved && Math.hypot(at[0] - pending.from[0], at[1] - pending.from[1]) < 6) return;
-    if (!pending.moved) {
-      pending.moved = true;
-      remember();
-      state.selected = pending.part;
-      state.armed = null;
-      // What a drag means is decided once, here, by what the part is pinned to —
-      // because that is what decides what it is able to do at all.
-      const held = holdsOn(pending.part);
-      if (held.length === 1) pending.turning = grip(pending.part, held[0], pending.from);
-      else {
-        const p = state.parts[pending.part];
-        pending.was = [p.x, p.z];
-        pending.held = held;
-        pending.anchors = held.map((h) => [...h.anchor]);
-      }
-    }
-  }
-  if (pending.turning) turnBy(pending.turning, at, ev);
-  else carry(pending, at, ev);
+  gesture?.move(atPointer(ev), ev);
 });
 
-globalThis.addEventListener('pointerup', (ev) => {
-  // Cleared before anything else is done with them. Whatever goes wrong below,
-  // the gesture is over — the alternative is a part that carries on turning after
-  // the button is up, because an error on the way out skipped the tidying.
-  const was = pending;
-  pending = null;
+// Cleared before anything else is done with it. Whatever goes wrong afterwards, the
+// gesture is over — the alternative is a part that carries on turning after the button
+// is up, because an error on the way out skipped the tidying.
+//
+// Taking one finger off ends a pinch too. The one still down does not then take up a
+// drag it never started: it moves nothing until it is put down again.
+function letGo(ev) {
+  const was = gesture;
+  gesture = null;
   state.drag = null;
-
-  // Taking one finger off ends the pinch. The one still down does not then take up a
-  // drag it never started: with nothing pending, it moves nothing until it is put
-  // down again.
-  fingers.delete(ev.pointerId);
-  if (fingers.size < 2) gesture = null;
-
-  if (panning) { panning = null; board.classList.remove('panning'); }
-  else if (was?.part !== undefined && !was.moved) {
-    state.selected = was.part;
-    if (was.hole !== null) useTool(was.part, was.hole);
-  }
-  recompute();
-});
-
-globalThis.addEventListener('pointercancel', (ev) => {
-  pending = panning = state.drag = gesture = null;
   fingers.delete(ev.pointerId);
   board.classList.remove('panning');
-  render();
-});
+  return was;
+}
+
+globalThis.addEventListener('pointerup', (ev) => { letGo(ev)?.up?.(); recompute(); });
+globalThis.addEventListener('pointercancel', (ev) => { letGo(ev); recompute(); });
 
 board.addEventListener('wheel', (ev) => {
   ev.preventDefault();
@@ -660,7 +679,8 @@ board.addEventListener('wheel', (ev) => {
 
 globalThis.addEventListener('keydown', (ev) => {
   // Not halfway through a gesture: the part in hand could be gone by the next move.
-  if (pending) return;
+  // Nor from behind the report, which is over the board.
+  if (gesture || $('sheet').open) return;
   const typing = /input|select|textarea/i.test(ev.target.tagName);
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
     ev.preventDefault();
@@ -688,8 +708,14 @@ $('partPick').addEventListener('pointerdown', (ev) => {
   tookPart = false;
   const b = ev.target.closest('[data-spec]');
   if (!b || ev.button === 2 || ev.pointerType !== 'mouse') return;
-  pending = { spec: +b.dataset.spec };
+  gesture = taking(CATALOGUE[+b.dataset.spec]);
 });
+
+function addPart(spec, [x, z]) {
+  const id = 1 + Math.max(0, ...state.parts.map((p) => p.id));
+  state.parts.push({ id, spec, level: 0, turn: 0, flip: false, x, z });
+  state.selected = id;
+}
 
 $('partPick').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-spec]');
@@ -698,10 +724,8 @@ $('partPick').addEventListener('click', (ev) => {
   // Staggered, because parts dropped exactly on top of each other are both
   // impossible to grab and impossible to tell apart once exported.
   const n = state.parts.length;
-  const [x, z] = snapPoint([view.x + view.w / 2 + (n % 5) * 30,
-                            view.y + view.h / 2 + (n % 5) * 30], {});
-  state.parts.push({ spec: CATALOGUE[+b.dataset.spec], level: 0, turn: 0, flip: false, x, z });
-  state.selected = state.parts.length - 1;
+  addPart(CATALOGUE[+b.dataset.spec], snapPoint([view.x + view.w / 2 + (n % 5) * 30,
+                                                 view.y + view.h / 2 + (n % 5) * 30], {}));
   recompute();
 });
 
@@ -713,23 +737,18 @@ $('tools').addEventListener('click', (ev) => {
   render();
 });
 
-$('flags').addEventListener('click', (ev) => {
-  const b = ev.target.closest('[data-lang]');
-  if (!b) return;
-  setLang(b.dataset.lang);
+$('lang').onchange = () => {
+  setLang($('lang').value);
   applyLanguage();
   render();
-});
+};
 
 function removePart() {
   remember();
   const gone = state.selected;
-  const shift = (e) => ({ ...e, part: e.part > gone ? e.part - 1 : e.part });
-  state.parts.splice(gone, 1);
-  // Everything points at parts by number, so the ones after the hole shuffle up.
-  state.joints = state.joints.filter((j) => j.a.part !== gone && j.b.part !== gone)
-    .map((j) => ({ a: shift(j.a), b: shift(j.b) }));
-  state.holds = state.holds.filter((h) => h.part !== gone).map(shift);
+  state.parts = state.parts.filter((p) => p.id !== gone);
+  state.joints = state.joints.filter((j) => j.a.part !== gone && j.b.part !== gone);
+  state.holds = state.holds.filter((h) => h.part !== gone);
   state.selected = null;
   state.armed = null;
   recompute();
@@ -746,7 +765,7 @@ function onNumber(id, set) {
   $(id).addEventListener('input', () => {
     if ($(id).value === '') return;
     if (!typed) { typed = true; remember(); }
-    set(state.parts[state.selected], +$(id).value);
+    set(partOf(state.selected), +$(id).value);
   });
 }
 onNumber('i-angle', (p, value) => {
@@ -785,6 +804,14 @@ $('reset').onclick = () => {
 // board is left alone: a model built in Studio is not a sketch to be redrawn here.
 let library = null;
 
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);   // once the browser has taken it
+}
+
 async function ldrawTable() {
   if (!library) {
     const { HOLES, NAMES, COLOURS } = await import('./holes.js');
@@ -804,7 +831,7 @@ $('file').addEventListener('change', async (ev) => {
   ev.target.value = '';                        // so the same file can be opened twice
   if (!file) return;
   $('output').textContent = t('working');
-  $('sheet').hidden = false;
+  $('sheet').showModal();
   try {
     const { text, hidden } = /\.io$/i.test(file.name)
       ? await readStudio(new Uint8Array(await file.arrayBuffer()))
@@ -812,17 +839,14 @@ $('file').addEventListener('change', async (ev) => {
     const { report, solveModel, withoutMarks } = await import('./model.js');
     const lib = await ldrawTable();
     const res = solveModel(text, lib, hidden);
-    $('output').textContent = report(res, file.name, lib);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([withoutMarks(res.text)], { type: 'text/plain' }));
-    a.download = file.name.replace(/\.[^.]+$/, '') + '-solved.ldr';
-    a.click();
+    $('output').textContent = report(res, file.name, lib, lang);
+    download(file.name.replace(/\.[^.]+$/, '') + '-solved.ldr', withoutMarks(res.text));
   } catch (err) {
-    $('output').textContent = String(err.message ?? err);
+    $('output').textContent = err.key ? t(err.key, err.vars) : String(err.message ?? err);
   }
 });
 
-$('close').onclick = () => { $('sheet').hidden = true; };
+$('close').onclick = () => $('sheet').close();
 
 // ---------- out ----------
 
@@ -839,12 +863,7 @@ function toLDR() {
   return out.join('\n');
 }
 
-$('save').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([toLDR()], { type: 'text/plain' }));
-  a.download = 'diagonals.ldr';
-  a.click();
-};
+$('save').onclick = () => download('diagonals.ldr', toLDR());
 
 // A finger is not a mouse pointer. Eight hundred units across a phone makes a hole
 // four pixels wide, which is not something anybody can hit — so the board starts at
@@ -855,6 +874,17 @@ view.h = view.w * (board.clientHeight || 600) / (board.clientWidth || 800);
 view.x = -view.w / 2;
 view.y = -view.h / 2;
 
+// The view keeps the shape of the board whatever the window does, or a pixel would stop
+// being worth the same across as down.
+new ResizeObserver(() => {
+  if (!board.clientWidth || !board.clientHeight) return;
+  const h = view.w * board.clientHeight / board.clientWidth;
+  view.y += (view.h - h) / 2;
+  view.h = h;
+  render();
+}).observe(board);
+
 buildPalette();
+$('lang').value = lang;
 applyLanguage();
-recompute();
+reopen();

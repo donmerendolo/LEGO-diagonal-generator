@@ -16,7 +16,8 @@
 // on one axis, which is still one hinge — and that is the same thing two real pins do
 // and needs no second idea.
 
-import { apply, cross, dot, mul, nameKey, parseModel, rotAbout, unit, writeModel } from './ldraw.js';
+import { problem, translate } from './i18n.js';
+import { apply, cross, dot, MM, mul, nameKey, parseModel, rotAbout, STUD, unit, writeModel } from './ldraw.js';
 import { assignMarkers, leverOf } from './marks.js';
 import { solvePlanar } from './solve.js';
 
@@ -116,6 +117,8 @@ const across = (axis) => {
 
 export const UPRIGHT = across([0, 1, 0]);
 
+const spot = (marker) => marker.t.map((v) => +v.toFixed(2)).join(' ');
+
 export function frameOf(markers) {
   const dirs = markers.map((l) => unit([l.m[0], l.m[3], l.m[6]]));
   // A pin goes into a hole either way round, so what it gives is a line and not an
@@ -130,8 +133,7 @@ export function frameOf(markers) {
   // out loud, because the alternative is an answer that is confidently wrong.
   const astray = same.findIndex((d) => dot(d, axis) < AXIS_TOL);
   if (astray >= 0)
-    throw new Error(`the marker at ${markers[astray].t.map((v) => +v.toFixed(2)).join(' ')} ` +
-      'lies across the others: every mark has to run along the same axis');
+    throw problem('crossed', { at: spot(markers[astray]) });
   return across(axis);
 }
 
@@ -163,7 +165,7 @@ export function solveModel(text, library, hidden = new Set()) {
   for (const at of hidden) if (lines[at]) lines[at].hidden = true;
   const isMark = (l) => l.part === FIXED || l.part === JOINT;
   const markers = top.filter(isMark);
-  if (!markers.length) throw new Error('no marker pins in that model: nothing to solve');
+  if (!markers.length) throw problem('noMarks');
 
   // Read before anything else, because everything else is measured in it.
   const frame = frameOf(markers);
@@ -182,7 +184,7 @@ export function solveModel(text, library, hidden = new Set()) {
       lever: leverOf(holes.length ? holes : [{ x: c[0], z: c[1] }], { x: c[0], z: c[1] }),
     });
   }
-  if (!bodies.length) throw new Error('no parts in that model');
+  if (!bodies.length) throw problem('noParts');
 
   const stray = [], fixed = [], joints = new Map();
   const owner = assignMarkers(markers.map((m) => ({
@@ -242,7 +244,7 @@ export function solveModel(text, library, hidden = new Set()) {
     for (let i = 1; i < group.length; i++)
       constraints.push({ a: at(group[i - 1]), b: at(group[i]) });
   if (!constraints.length)
-    throw new Error('nothing to join: two pins of one colour make a joint, and there are none');
+    throw problem('noJoints');
 
   const { q, error, free } = solvePlanar(bodies, constraints, { loose: true });
 
@@ -280,30 +282,30 @@ export function withoutMarks(text) {
 
 // ---------- saying what happened ----------
 
-const MM = 0.4;                         // one LDU, in millimetres
-const STUD = 20;                        // LDU
 const pad = (s, n) => String(s).padEnd(n);
 const deg = (rad) => rad * 180 / Math.PI;
 
-export function report(res, name, library) {
+export function report(res, name, library, lang = 'en') {
+  const t = (key, vars) => translate(lang, key, vars);
   const { bodies, fixed, joints, stray, q, error, free, frame } = res;
-  const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const many = (n, one, more) => `${n} ${t(n === 1 ? one : more)}`;
   // Which way the marks said to turn. It used to be an assumption the model had to
   // be bent to fit, so now that it is read off the file it is worth reading back.
-  const say = [`${name} — ${many(bodies.length, 'part')}, ${many(joints.size, 'joint')}, ` +
-               `${fixed.length} fixed, turning about ` +
-               frame.axis.map((v) => +v.toFixed(4)).join(' '), ''];
+  const say = [t('summary', {
+    name, parts: many(bodies.length, 'part', 'parts_'), joints: many(joints.size, 'joint', 'joints'),
+    fixed: fixed.length, axis: frame.axis.map((v) => +v.toFixed(4)).join(' '),
+  }), ''];
 
   for (const b of bodies) {
     const [dx, dz, turn] = q[b.index];
-    const how = b.fixed ? 'fixed still'
-      : b.turnOnly ? `turns ${deg(turn).toFixed(2)}° about its pin`
-        : b.markers.length === 0 ? (b.holes.length ? 'nothing marked, left alone' : 'no holes, left alone')
+    const how = b.fixed ? t('fixedStill')
+      : b.turnOnly ? t('turnsOnPin', { deg: deg(turn).toFixed(2) })
+        : b.markers.length === 0 ? t(b.holes.length ? 'unmarked' : 'noHoles')
           // Where the part's own origin ended up. A part swinging about a pin far
           // from its origin moves a long way without sliding anywhere, so this is
           // not slack — it is the tell for a part that flipped to the other way of
           // assembling the same triangle.
-          : `turns ${deg(turn).toFixed(2)}°, origin moves ${(Math.hypot(dx, dz) / STUD).toFixed(2)} studs`;
+          : t('turnsAndMoves', { deg: deg(turn).toFixed(2), studs: (Math.hypot(dx, dz) / STUD).toFixed(2) });
     const what = b.submodel ? `[${b.what}]` : b.what;
     say.push(`  #${pad(b.index + 1, 3)} ${pad(b.line.part.replace('.dat', ''), 8)} ${pad(what, 34)} ${how}`);
   }
@@ -313,7 +315,7 @@ export function report(res, name, library) {
   for (const [colour, group] of joints) {
     const worst = Math.max(...group.slice(1).map(() => error[k++]));
     const parts = group.map((g) => '#' + (g.body.index + 1)).join(' ↔ ');
-    say.push(`  joint ${pad(library.colourName(colour), 16)} ${pad(parts, 16)} ${(worst * MM).toFixed(3)} mm`);
+    say.push(`  ${t('joint')} ${pad(library.colourName(colour), 16)} ${pad(parts, 16)} ${(worst * MM).toFixed(3)} mm`);
   }
 
   // Fixed parts are not in that list because they have no error to report: they did
@@ -328,20 +330,20 @@ export function report(res, name, library) {
   // "one freedom left" is only useful if you know where to put the pin.
   const ways = free.flat().reduce((s, v) => s + v, 0);
   const round = Math.round(ways);
-  say.push(`${unknowns} unknowns, ${equations} equations, ` +
-    (round === 0 ? 'nothing left loose' : `${round} way${round === 1 ? '' : 's'} left to move`));
+  const left = t(round === 0 ? 'noneLeft' : round === 1 ? 'oneLeft' : 'manyLeft', { n: round });
+  say.push(t('counted', { unknowns, equations, left }));
   for (const b of bodies) {
     const [dx, dz, turn] = free[b.index];
     if (dx + dz + turn < 0.02) continue;
-    const how = [[dx + dz, 'slide'], [turn, 'turn']].filter(([v]) => v > 0.01).map(([, w]) => w);
-    say.push(`  loose  #${pad(b.index + 1, 3)} ${pad(b.line.part.replace('.dat', ''), 8)} ` +
-      `${pad(b.submodel ? `[${b.what}]` : b.what, 34)} can still ${how.join(' and ')}`);
+    const how = [[dx + dz, 'slide'], [turn, 'turn']].filter(([v]) => v > 0.01).map(([, w]) => t(w));
+    say.push(`  ${t('looseTag')}  #${pad(b.index + 1, 3)} ${pad(b.line.part.replace('.dat', ''), 8)} ` +
+      `${pad(b.submodel ? `[${b.what}]` : b.what, 34)} ${t('canStill', { how: how.join(t('and')) })}`);
   }
 
   // How near is near enough is not something this can know: a pin hole swallows a
   // little and a beam flexes a little more, and how much is a matter of what you
   // have got away with before. So it reports the number and leaves the verdict.
-  say.push(`Off by ${(res.worst * MM).toFixed(3)} mm at worst.`);
+  say.push(t('worst', { n: (res.worst * MM).toFixed(3) }));
 
   // Studio will not tell you where a part is, but the colour is right there on the
   // screen: it is the one thing about a mark you can pick out from across the model,
@@ -354,10 +356,8 @@ export function report(res, name, library) {
   // somebody to look for the first when it is the second wastes an afternoon.
   for (const { marker, alone, on } of stray) {
     const colour = library.colourName(marker.colour);
-    const what = marker.part === FIXED ? `${colour} fix mark` : `${colour} mark`;
-    say.push(`WARNING  the ${what} at ${marker.t.map((v) => +v.toFixed(2)).join(' ')} ` +
-      (alone ? 'is the only one of its colour, nothing to meet' : "is in no part's hole") +
-      ', ignored');
+    const what = t(marker.part === FIXED ? 'fixMark' : 'jointMark', { colour });
+    say.push(t(alone ? 'strayAlone' : 'strayLost', { what, at: spot(marker) }));
     // Naming what it is on turns the one case no list of primitives can ever cover —
     // a part that builds its hole out of shapes with no name for it — from an
     // afternoon of digging into a line you can act on.
@@ -366,8 +366,7 @@ export function report(res, name, library) {
     // over unless one of them is dropped.
     if (on) {
       const number = on.replace('.dat', ''), named = library.describe(on);
-      say.push(`         it is resting on ${number === named ? number : `${number} ${named}`}` +
-        ', whose holes this could not find');
+      say.push('         ' + t('restingOn', { part: number === named ? number : `${number} ${named}` }));
     }
   }
   return say.join('\n');

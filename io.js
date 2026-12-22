@@ -5,6 +5,8 @@
 // modelv2.ldr with Studio's own part ids, and model.lxfml) and keeping all
 // three in step is Studio's job. The answer always comes back out as a .ldr.
 
+import { problem } from './i18n.js';
+
 const u16 = (d, at) => d.getUint16(at, true);
 const u32 = (d, at) => d.getUint32(at, true);
 
@@ -18,11 +20,11 @@ function findDirectory(d) {
 export async function readZipEntry(bytes, want) {
   const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const dir = findDirectory(d);
-  if (!dir) throw new Error('not a zip file');
+  if (!dir) throw problem('notZip');
 
   let at = dir.start;
   for (let i = 0; i < dir.count; i++) {
-    if (u32(d, at) !== 0x02014b50) throw new Error('damaged zip directory');
+    if (u32(d, at) !== 0x02014b50) throw problem('damagedZip');
     const nameLen = u16(d, at + 28), size = u32(d, at + 20), method = u16(d, at + 10);
     const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLen));
     if (name === want) {
@@ -32,13 +34,13 @@ export async function readZipEntry(bytes, want) {
       const from = head + 30 + u16(d, head + 26) + u16(d, head + 28);
       const data = bytes.subarray(from, from + size);
       if (method === 0) return new TextDecoder().decode(data);
-      if (method !== 8) throw new Error(`${want} is compressed in a way this does not read`);
+      if (method !== 8) throw problem('zipMethod', { name: want });
       const out = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       return new TextDecoder().decode(await new Response(out).arrayBuffer());
     }
     at += 46 + nameLen + u16(d, at + 30) + u16(d, at + 32);
   }
-  throw new Error(`no ${want} inside that file`);
+  throw problem('zipMissing', { name: want });
 }
 
 // What Studio hides, it hides in a copy of its own. Neither model.ldr nor the .ldr

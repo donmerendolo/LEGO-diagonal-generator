@@ -9,6 +9,7 @@
 import { apply, mul, parseModel, rotAbout, rotY, unit, writeModel } from './ldraw.js';
 import { colourName, describe, findLibrary, holesOf, isHole, NOT_HOLE } from './library.js';
 import { run } from './diagonal.js';
+import { STRINGS } from './i18n.js';
 import { withoutHidden } from './io.js';
 import { FIXED, frameOf, JOINT, moved, readModel, report, solveModel, withoutMarks } from './model.js';
 import { solvePlanar } from './solve.js';
@@ -399,6 +400,11 @@ for (const [tilt, upright] of [[0.5 * Math.PI / 180, false], [1e-6, true]]) {
     res.stray.map((s) => s.on ?? '-').sort().join(' '), '- 3673.dat');
   same('and the report says it in words',
     /resting on 3673/.test(report(res, 't', table)), true);
+  // Every language says everything, and nothing in it is waiting for a value it never got.
+  for (const lang of Object.keys(STRINGS)) {
+    same(`${lang} has every string`, Object.keys(STRINGS[lang]).join(), Object.keys(STRINGS.en).join());
+    same(`${lang} fills its report in`, /undefined|[{}]/.test(report(res, 't', table, lang)), false);
+  }
 }
 
 // Same model, same answer, or the two front ends have quietly drifted apart and
