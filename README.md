@@ -43,6 +43,9 @@ deno run -A diagonal.js mymodel.ldr
 # check the math
 deno run -A test.js
 
+# check the web app, in a Chrome or Edge nobody sees
+deno run -A test-ui.js
+
 # the web app needs serving, ES modules will not load from file://
 python -m http.server
 ```

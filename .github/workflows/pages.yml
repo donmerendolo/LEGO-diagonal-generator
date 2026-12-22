@@ -1,5 +1,5 @@
 # Publishes the board to GitHub Pages on every push to main, but only if the
-# maths still checks out. Turn it on once under Settings → Pages by setting
+# maths and the board still check out. Turn it on once under Settings → Pages by setting
 # Source to "GitHub Actions".
 #
 # There is nothing to build: the site is the files themselves. They are copied
@@ -35,8 +35,18 @@ jobs:
       # which is exactly what the browser has to work with anyway.
       - run: deno run -A test.js
 
+  # The board, in the Chrome every runner comes with.
+  test-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno run -A test-ui.js
+
   publish:
-    needs: test
+    needs: [test, test-ui]
     runs-on: ubuntu-latest
     permissions:
       contents: read
